@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Minecraft Indev Web - Uçurum ve İnşa</title>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #87CEEB; touch-action: none; font-family: sans-serif; }
+        #crosshair {
+            position: absolute; top: 50%; left: 50%;
+            width: 20px; height: 20px;
+            color: white; font-size: 24px;
+            transform: translate(-50%, -50%);
+            pointer-events: none; z-index: 10;
+        }
+        #ui-layer {
+            position: absolute; width: 100%; height: 100%;
+            display: flex; z-index: 20;
+        }
+        #move-zone { width: 50%; height: 100%; position: relative; }
+        #look-zone { width: 50%; height: 100%; }
+        #mobile-controls {
+            position: absolute; bottom: 30px; left: 30px;
+            display: grid; grid-template-columns: repeat(3, 60px);
+            grid-template-rows: repeat(3, 60px); gap: 10px;
+        }
+        .btn {
+            width: 60px; height: 60px; background: rgba(0,0,0,0.4);
+            border: 2px solid rgba(255,255,255,0.5); display: flex;
+            align-items: center; justify-content: center;
+            color: white; font-weight: bold; border-radius: 12px;
+            user-select: none; -webkit-user-select: none;
+        }
+        #btn-up { grid-column: 2; }
+        #btn-left { grid-column: 1; grid-row: 2; }
+        #btn-down { grid-column: 2; grid-row: 2; }
+        #btn-right { grid-column: 3; grid-row: 2; }
+        .btn:active { background: rgba(255,255,255,0.5); }
+    </style>
+</head>
+<body>
+    <div id="crosshair">+</div>
+    
+    <div id="ui-layer">
+        <div id="move-zone">
+            <div id="mobile-controls">
+                <div class="btn" id="btn-up">▲</div>
+                <div class="btn" id="btn-left">◀</div>
+                <div class="btn" id="btn-down">▼</div>
+                <div class="btn" id="btn-right">▶</div>
+            </div>
+        </div>
+        <div id="look-zone"></div>
+    </div>
+
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://unpkg.com/three@0.160.0/build/three.module.js"
+            }
+        }
+    </script>
+
+    <script type="module">
+        import * as THREE from 'three';
+
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x80a0ff);
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        
+        const renderer = new THREE.WebGLRenderer({ antialias: false });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        document.body.appendChild(renderer.domElement);
+
+        // Blok Koyma İçin Raycaster
+        const raycaster = new THREE.Raycaster();
+        const centerPoint = new THREE.Vector2(0, 0);
+
+        // --- MOBİL BAKIŞ VE TIKLAMA ---
+        const lookZone = document.getElementById('look-zone');
+        let lastTouchX = null, lastTouchY = null;
+        let pitch = 0, yaw = 0;
+        let touchTime = 0;
+
+        lookZone.addEventListener('touchstart', (e) => {
+            lastTouchX = e.touches[0].pageX;
+            lastTouchY = e.touches[0].pageY;
+            touchTime = Date.now(); // Dokunma başlangıcı
+        });
+
+        lookZone.addEventListener('touchmove', (e) => {
+            if (lastTouchX === null) return;
+            const touch = e.touches[0];
+            const deltaX = touch.pageX - lastTouchX;
+            const deltaY = touch.pageY - lastTouchY;
+            yaw -= deltaX * 0.005;
+            pitch -= deltaY * 0.005;
+            pitch = Math.max(-Math.PI/2, Math.min(Math.PI/2, pitch));
+            camera.rotation.set(pitch, yaw, 0, 'YXZ');
+            lastTouchX = touch.pageX;
+            lastTouchY = touch.pageY;
+        });
+
+        lookZone.addEventListener('touchend', (e) => {
+            lastTouchX = null;
+            // Eğer dokunuş 200ms'den kısaysa (tıklamaysa) blok koy
+            if (Date.now() - touchTime < 200) {
+                placeBlock();
+            }
+        });
+
+        function placeBlock() {
+            raycaster.setFromCamera(centerPoint, camera);
+            const intersects = raycaster.intersectObjects(scene.children);
+            if (intersects.length > 0) {
+                const intersect = intersects[0];
+                const newStone = new THREE.Mesh(geometry, stoneMat);
+                newStone.position.copy(intersect.object.position).add(intersect.face.normal);
+                scene.add(newStone);
+            }
+        }
+
+        // --- DOKULAR ---
+        function createTexture(color, noiseColor) {
+            const canvas = document.createElement('canvas');
+            canvas.width = 16; canvas.height = 16;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = color;
+            ctx.fillRect(0, 0, 16, 16);
+            for(let i=0; i<15; i++) {
+                ctx.fillStyle = Math.random() > 0.5 ? noiseColor : color;
+                ctx.fillRect(Math.floor(Math.random()*16), Math.floor(Math.random()*16), 2, 2);
+            }
+            const tex = new THREE.CanvasTexture(canvas);
+            tex.magFilter = THREE.NearestFilter;
+            return tex;
+        }
+
+        const grassTex = createTexture('#567d46', '#4d6e3c');
+        const stoneTex = createTexture('#888888', '#777777');
+        const geometry = new THREE.BoxGeometry(1, 1, 1);
+        const grassMat = new THREE.MeshLambertMaterial({ map: grassTex });
+        const stoneMat = new THREE.MeshLambertMaterial({ map: stoneTex });
+
+        // --- DÜNYA (ADA VE UÇURUM) ---
+        const worldSize = 8;
+        const stoneDepth = 15;
+
+        for (let x = -worldSize; x <= worldSize; x++) {
+            for (let z = -worldSize; z <= worldSize; z++) {
+                const grass = new THREE.Mesh(geometry, grassMat);
+                grass.position.set(x, 0, z);
+                scene.add(grass);
+
+                for (let y = 1; y <= stoneDepth; y++) {
+                    const stone = new THREE.Mesh(geometry, stoneMat);
+                    stone.position.set(x, -y, z);
+                    scene.add(stone);
+                }
+            }
+        }
+
+        const ambientLight = new THREE.AmbientLight(0xffffff, 0.9);
+        scene.add(ambientLight);
+        camera.position.set(0, 2, 0);
+
+        // --- HAREKET ---
+        const moveState = { forward: false, backward: false, left: false, right: false };
+        const setupBtn = (id, prop) => {
+            const el = document.getElementById(id);
+            el.addEventListener('touchstart', (e) => { e.preventDefault(); moveState[prop] = true; });
+            el.addEventListener('touchend', (e) => { e.preventDefault(); moveState[prop] = false; });
+        };
+        setupBtn('btn-up', 'forward'); setupBtn('btn-down', 'backward');
+        setupBtn('btn-left', 'left'); setupBtn('btn-right', 'right');
+
+        function animate() {
+            requestAnimationFrame(animate);
+            const speed = 0.15;
+            const dir = new THREE.Vector3();
+            const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+            forward.y = 0; forward.normalize();
+            const right = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(0, 1, 0)).negate();
+
+            if (moveState.forward) dir.add(forward);
+            if (moveState.backward) dir.sub(forward);
+            if (moveState.left) dir.sub(right);
+            if (moveState.right) dir.add(right);
+
+            if (dir.length() > 0) camera.position.add(dir.normalize().multiplyScalar(speed));
+            
+            // Düşme Kontrolü
+            const margin = 0.5;
+            if (Math.abs(camera.position.x) > worldSize + margin || Math.abs(camera.position.z) > worldSize + margin) {
+                camera.position.y -= 0.1;
+            }
+
+            renderer.render(scene, camera);
+        }
+        animate();
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+    </script>
+</body>
+</html>
+
